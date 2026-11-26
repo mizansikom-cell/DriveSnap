@@ -432,6 +432,7 @@ export async function syncFolderTree(
           aiCaption: existing?.aiCaption ?? null,
           aiKeywords: existing?.aiKeywords ?? [],
           aiAnalyzedAt: existing?.aiAnalyzedAt ?? null,
+          aiEmbedding: existing?.aiEmbedding,
         });
       }
 

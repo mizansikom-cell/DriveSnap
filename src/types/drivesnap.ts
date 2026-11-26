@@ -42,6 +42,7 @@ export interface PhotoMetadata {
   aiCaption?: string | null;
   aiKeywords?: string[];
   aiAnalyzedAt?: string | null;
+  aiEmbedding?: number[];
 }
 
 export type SortOption = 'taken_desc' | 'taken_asc' | 'modified_desc' | 'name_asc';
@@ -94,6 +95,7 @@ export interface AiAgentSearchResult {
   matches: AiSearchMatch[];
   fromCache?: boolean;
   cachedAt?: string;
+  aiEngine?: 'server' | 'browser';
 }
 
 export interface AiSearchCacheEntry {
@@ -105,5 +107,7 @@ export interface AiSearchCacheEntry {
   reply: string;
   matches: AiSearchMatch[];
   createdAt: string;
+  aiEngine?: 'server' | 'browser';
 }
+
 
