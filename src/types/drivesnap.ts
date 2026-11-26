@@ -1,0 +1,109 @@
+export type PhotoOrientation = 'landscape' | 'portrait' | 'square';
+
+export interface IndexedFolder {
+  id: string; // `${userId}:${driveFolderId}`
+  userId: string;
+  driveFolderId: string;
+  folderName: string;
+  folderPath: string;
+  lastSyncedAt: string; // ISO timestamp
+  photoCount: number;
+}
+
+export interface PhotoMetadata {
+  id: string; // `${userId}:${driveFileId}`
+  userId: string;
+  rootFolderId: string; // Drive folder ID of the indexed root folder
+  driveFileId: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number | null;
+  width: number | null;
+  height: number | null;
+  orientation: PhotoOrientation;
+  takenAt: string; // ISO timestamp (DateTimeOriginal or createdTime fallback)
+  createdTime: string;
+  modifiedTime: string;
+  cameraMake: string | null;
+  cameraModel: string | null;
+  lens: string | null;
+  isoSpeed: number | null;
+  aperture: number | null;
+  exposureTime: number | null;
+  focalLength: number | null;
+  gpsLat: number | null;
+  gpsLng: number | null;
+  thumbnailUrl: string | null;
+  driveViewLink: string;
+  driveContentLink: string | null;
+  folderPath: string;
+  systemTags: string[];
+  customTags: string[];
+  aiCaption?: string | null;
+  aiKeywords?: string[];
+  aiAnalyzedAt?: string | null;
+}
+
+export type SortOption = 'taken_desc' | 'taken_asc' | 'modified_desc' | 'name_asc';
+
+export interface SearchFilters {
+  query: string;
+  dateFrom: string;
+  dateTo: string;
+  orientation: 'all' | PhotoOrientation;
+  tag: string;
+  cameraModel: string;
+  hasGpsOnly: boolean;
+  rootFolderId: string;
+  sortBy: SortOption;
+}
+
+export interface SyncProgress {
+  isSyncing: boolean;
+  currentFolder: string;
+  foldersScanned: number;
+  photosIndexed: number;
+  photosUpdated: number;
+  photosRemoved: number;
+  error: string | null;
+}
+
+export interface DriveFolderNode {
+  id: string;
+  name: string;
+  parents?: string[];
+  modifiedTime?: string;
+}
+
+export interface TagSummary {
+  name: string;
+  count: number;
+  isSystem: boolean;
+  isCustom: boolean;
+}
+
+export interface AiSearchMatch {
+  photoId: string;
+  confidence: 'high' | 'medium';
+  visualReason: string;
+}
+
+export interface AiAgentSearchResult {
+  query: string;
+  reply: string;
+  matches: AiSearchMatch[];
+  fromCache?: boolean;
+  cachedAt?: string;
+}
+
+export interface AiSearchCacheEntry {
+  cacheKey: string; // `${userId}::${normalizedQuery}::${catalogSignature}`
+  userId: string;
+  query: string;
+  normalizedQuery: string;
+  catalogSignature: string;
+  reply: string;
+  matches: AiSearchMatch[];
+  createdAt: string;
+}
+

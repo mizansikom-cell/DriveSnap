@@ -1,0 +1,6 @@
+{
+  "name": "DriveSnap",
+  "description": "Instant Google Drive photo archive indexing, EXIF metadata filtering, and visual search without migrating files.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
