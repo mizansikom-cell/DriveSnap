@@ -32,6 +32,7 @@ import { LandingView } from './components/LandingView';
 import { WorkspaceView } from './components/WorkspaceView';
 import { FolderSelectorModal } from './components/FolderSelectorModal';
 import { PhotoLightboxModal } from './components/PhotoLightboxModal';
+import { LegalPageView } from './components/LegalPageView';
 
 const INITIAL_SYNC_STATE: SyncProgress = {
   isSyncing: false,
@@ -133,16 +134,27 @@ export default function App() {
         setAuthError(err.message);
       } else {
         const raw = err instanceof Error ? err.message : '';
-        const isCancelledOrBlocked =
+        const isAccessDenied =
+          raw.includes('access_denied') || raw.includes('403');
+        const isPopupClosed =
           raw.includes('popup-closed-by-user') ||
-          raw.includes('access_denied') ||
           raw.includes('cancelled-popup-request');
+        const isPopupBlocked = raw.includes('popup-blocked');
+        const isUnauthorizedDomain = raw.includes('unauthorized-domain');
 
-        setIsAuthBlocked(isCancelledOrBlocked);
-        const msg = isCancelledOrBlocked
-          ? 'Login dibatalkan atau muncul pesan Error 403: access_denied karena akun Google tersebut belum didaftarkan sebagai Test User pada aplikasi ini.'
-          : raw || 'Gagal masuk dengan akun Google. Silakan coba lagi.';
-        setAuthError(msg);
+        setIsAuthBlocked(isAccessDenied);
+        if (isPopupClosed) {
+          setAuthError(null);
+        } else {
+          const msg = isAccessDenied
+            ? 'Akses ditolak oleh Google (Error 403) karena status aplikasi di Google Cloud masih Testing dan akun ini belum terdaftar sebagai Test User.'
+            : isPopupBlocked
+              ? 'Peramban memblokir jendela popup Google. Izinkan popup untuk situs ini lalu coba lagi.'
+              : isUnauthorizedDomain
+                ? 'Domain aplikasi ini belum ditambahkan ke Authorized Domains pada Firebase Authentication.'
+                : raw || 'Gagal masuk dengan akun Google. Silakan coba lagi.';
+          setAuthError(msg);
+        }
       }
     } finally {
       setIsSigningIn(false);
@@ -510,6 +522,21 @@ export default function App() {
     if (!lightboxState) return -1;
     return lightboxState.list.findIndex((p) => p.id === lightboxState.photoId);
   }, [lightboxState]);
+
+  const currentPath =
+    typeof window !== 'undefined' ? window.location.pathname : '/';
+  if (currentPath === '/privacy' || currentPath === '/terms') {
+    return (
+      <LegalPageView
+        type={currentPath === '/privacy' ? 'privacy' : 'terms'}
+        onBack={() => {
+          window.history.pushState({}, '', '/');
+          window.dispatchEvent(new PopStateEvent('popstate'));
+          window.location.href = '/';
+        }}
+      />
+    );
+  }
 
   if (!authReady) {
     return (

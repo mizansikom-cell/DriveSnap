@@ -6,6 +6,7 @@ interface AuthAccessHelpBoxProps {
   message: string;
   isBlockedError?: boolean;
   isScopeError?: boolean;
+  isGuideOnly?: boolean;
   disabled?: boolean;
   onRetryWithConsent?: () => void;
   onDismiss?: () => void;
@@ -15,19 +16,23 @@ export const AuthAccessHelpBox: React.FC<AuthAccessHelpBoxProps> = ({
   message,
   isBlockedError = false,
   isScopeError = false,
+  isGuideOnly = false,
   disabled = false,
   onRetryWithConsent,
   onDismiss,
 }) => {
   const [copiedUrl, setCopiedUrl] = useState(false);
 
+  const brandingConsoleUrl = `https://console.cloud.google.com/auth/branding?project=${encodeURIComponent(
+    firebaseConfig.projectId
+  )}`;
   const audienceConsoleUrl = `https://console.cloud.google.com/auth/audience?project=${encodeURIComponent(
     firebaseConfig.projectId
   )}`;
 
   const handleCopyUrl = async () => {
     try {
-      await navigator.clipboard.writeText(audienceConsoleUrl);
+      await navigator.clipboard.writeText(brandingConsoleUrl);
       setCopiedUrl(true);
       setTimeout(() => setCopiedUrl(false), 2000);
     } catch {
@@ -44,9 +49,11 @@ export const AuthAccessHelpBox: React.FC<AuthAccessHelpBoxProps> = ({
             <p className="font-semibold text-slate-900">
               {isScopeError
                 ? 'Izin baca Google Drive belum dicentang'
-                : isBlockedError
-                  ? 'Akun Google lain belum diizinkan (Error 403)'
-                  : 'Gagal masuk dengan akun Google'}
+                : isGuideOnly
+                  ? 'Cara mengaktifkan tombol Publish App agar akun lain bisa masuk'
+                  : isBlockedError
+                    ? 'Akun Google lain belum diizinkan (Error 403)'
+                    : 'Gagal masuk dengan akun Google'}
             </p>
             <p className="text-slate-700 mt-0.5 leading-relaxed">{message}</p>
           </div>
@@ -99,36 +106,56 @@ export const AuthAccessHelpBox: React.FC<AuthAccessHelpBoxProps> = ({
         </div>
       )}
 
-      {!isScopeError && isBlockedError && (
+      {!isScopeError && (isBlockedError || isGuideOnly) && (
         <div className="bg-white border border-amber-200/80 rounded-lg p-3 space-y-2.5">
           <p className="font-semibold text-slate-900">
-            Cara membuka akses agar akun lain bisa login langsung:
+            Mengapa tombol &ldquo;Publish app&rdquo; tidak bisa diklik &amp; cara membukanya (1x saja):
           </p>
           <ol className="list-decimal list-inside space-y-1.5 text-slate-700 leading-relaxed">
             <li>
-              Buka pengaturan Google Cloud menggunakan akun pemilik aplikasi, lalu masuk ke menu{' '}
-              <span className="font-medium text-slate-900">Audience (OAuth Consent Screen)</span>.
+              Klik <span className="font-medium text-slate-900">Buka Halaman Branding</span> di
+              bawah (gunakan akun pemilik aplikasi).
             </li>
             <li>
-              Pada bagian <span className="font-medium text-slate-900">Test users</span>, klik{' '}
-              <span className="font-medium text-slate-900">+ Add users</span>, masukkan email akun
-              lain (misalnya <span className="font-mono text-[11px]">humas2bpkarss@gmail.com</span>),
-              lalu klik <span className="font-medium text-slate-900">Save</span>.
+              Isi data wajib di halaman Branding:{' '}
+              <span className="font-medium text-slate-900">App name</span> (DriveSnap),{' '}
+              <span className="font-medium text-slate-900">User support email</span> (email Anda),
+              dan <span className="font-medium text-slate-900">Developer contact information</span>{' '}
+              (email Anda), lalu klik <span className="font-medium text-slate-900">Save</span> di
+              bagian bawah.
             </li>
             <li>
-              Atau klik <span className="font-medium text-slate-900">Publish App</span> agar semua
-              akun Google dapat masuk tanpa didaftarkan satu per satu.
+              Setelah tersimpan, buka menu{' '}
+              <span className="font-medium text-slate-900">Audience</span>: sekarang tombol{' '}
+              <span className="font-medium text-slate-900">Publish app</span> sudah aktif dan dapat
+              diklik agar semua akun Google bisa login tanpa didaftarkan satu per satu.
+            </li>
+            <li>
+              Saat akun lain login pertama kali dan muncul layar{' '}
+              <span className="italic">&ldquo;Google hasn&apos;t verified this app&rdquo;</span>,
+              cukup klik <span className="font-medium text-slate-900">Advanced / Lanjutan</span>{' '}
+              &rarr; <span className="font-medium text-slate-900">Go to DriveSnap (unsafe)</span>,
+              lalu centang kotak izin Google Drive.
             </li>
           </ol>
 
           <div className="flex flex-wrap items-center gap-2 pt-1">
             <a
-              href={audienceConsoleUrl}
+              href={brandingConsoleUrl}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-blue-600 text-white rounded-md hover:bg-blue-700 transition-colors"
             >
-              <span>Buka Pengaturan Test Users</span>
+              <span>1. Buka Halaman Branding</span>
+              <ExternalLink className="w-3.5 h-3.5" />
+            </a>
+            <a
+              href={audienceConsoleUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-slate-900 text-white rounded-md hover:bg-slate-800 transition-colors"
+            >
+              <span>2. Buka Audience (Publish App)</span>
               <ExternalLink className="w-3.5 h-3.5" />
             </a>
             <button
@@ -144,17 +171,16 @@ export const AuthAccessHelpBox: React.FC<AuthAccessHelpBoxProps> = ({
               ) : (
                 <>
                   <Copy className="w-3.5 h-3.5" />
-                  <span>Salin Tautan</span>
+                  <span>Salin Tautan Branding</span>
                 </>
               )}
             </button>
           </div>
 
           <p className="text-[11px] text-slate-500 pt-1 border-t border-slate-100 leading-relaxed">
-            <span className="font-medium text-slate-700">Cara langsung tanpa menunggu:</span>{' '}
-            Masuk dengan akun utama Anda, lalu bagikan folder dari akun Google Drive lain ke akun
-            tersebut (atau salin tautan foldernya) dan pilih lewat menu{' '}
-            <span className="font-medium text-slate-700">Dibagikan ke Saya</span> /{' '}
+            <span className="font-medium text-slate-700">Alternatif tanpa ubah pengaturan Cloud:</span>{' '}
+            Masuk dengan akun utama, bagikan folder dari Google Drive akun lain ke akun tersebut,
+            lalu pilih lewat menu <span className="font-medium text-slate-700">Dibagikan ke Saya</span> /{' '}
             <span className="font-medium text-slate-700">Tautan Folder</span>.
           </p>
         </div>

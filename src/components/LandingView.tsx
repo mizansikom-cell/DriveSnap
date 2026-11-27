@@ -115,8 +115,8 @@ export const LandingView: React.FC<LandingViewProps> = ({
                   )}
                   {!authError && showMultiAccountGuide && (
                     <AuthAccessHelpBox
-                      message="Agar akun Google lain (misalnya humas2bpkarss@gmail.com) bisa langsung masuk tanpa Error 403, daftarkan emailnya sebagai Test User di Google Cloud Console."
-                      isBlockedError={true}
+                      message="Secara bawaan Google membatasi login saat status aplikasi masih Testing. Ubah status ke In production (Publish App) satu kali saja agar semua akun Google bisa masuk tanpa didaftarkan."
+                      isGuideOnly={true}
                       onDismiss={() => setShowMultiAccountGuide(false)}
                     />
                   )}
@@ -159,7 +159,7 @@ export const LandingView: React.FC<LandingViewProps> = ({
               </div>
             </div>
 
-            {/* Right Column: Curated LRT Sumsel Photo Showcase (5 user photos) */}
+            {/* Right Column: Curated LRT Sumsel Photo Showcase (5 user photos, clean without title overlays) */}
             <div className="lg:col-span-7 flex flex-col gap-3.5">
               {/* Row 1: Portrait Ampera LRT hero + 2 stacked landscape frames */}
               <div className="grid grid-cols-12 gap-3.5 items-stretch">
@@ -169,14 +169,6 @@ export const LandingView: React.FC<LandingViewProps> = ({
                     alt="Kereta LRT Sumsel melintasi jalur Jembatan Ampera Palembang"
                     className="w-full h-full object-cover object-center sm:absolute sm:inset-0"
                   />
-                  <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/40 to-transparent p-4">
-                    <p className="text-xs font-medium text-white truncate">
-                      Humas-BPKARSS4834X.jpg
-                    </p>
-                    <p className="text-[11px] text-zinc-200 mt-0.5 font-mono tabular-nums truncate">
-                      LRT Sumsel · Jembatan Ampera
-                    </p>
-                  </div>
                 </div>
 
                 <div className="col-span-12 sm:col-span-7 flex flex-col gap-3.5">
@@ -186,14 +178,6 @@ export const LandingView: React.FC<LandingViewProps> = ({
                       alt="Tim inspeksi lapangan dan teknisi LRT Sumsel di area depo"
                       className="w-full h-full object-cover object-top"
                     />
-                    <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/35 to-transparent p-4">
-                      <p className="text-xs font-medium text-white truncate">
-                        DSC09656.JPG
-                      </p>
-                      <p className="text-[11px] text-zinc-200 mt-0.5 font-mono tabular-nums truncate">
-                        Inspeksi Jalur &amp; Depo · Tim Lapangan
-                      </p>
-                    </div>
                   </div>
 
                   <div className="relative rounded-xl overflow-hidden border border-slate-200 bg-slate-100 aspect-[16/10]">
@@ -202,14 +186,6 @@ export const LandingView: React.FC<LandingViewProps> = ({
                       alt="Kegiatan Edutrip Forkesi bersama penumpang di Peron 1 stasiun LRT Sumsel"
                       className="w-full h-full object-cover object-top"
                     />
-                    <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/35 to-transparent p-4">
-                      <p className="text-xs font-medium text-white truncate">
-                        Edutrip_forkesi-4682.jpg
-                      </p>
-                      <p className="text-[11px] text-zinc-200 mt-0.5 font-mono tabular-nums truncate">
-                        Peron 1 Stasiun LRT · Layanan Inklusif
-                      </p>
-                    </div>
                   </div>
                 </div>
               </div>
@@ -222,14 +198,6 @@ export const LandingView: React.FC<LandingViewProps> = ({
                     alt="Kunjungan lapangan BPKARSS dan Kemenhub bersama armada Feeder LRT Sumsel"
                     className="w-full h-full object-cover object-top"
                   />
-                  <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/35 to-transparent p-4">
-                    <p className="text-xs font-medium text-white truncate">
-                      DSC03475.JPG
-                    </p>
-                    <p className="text-[11px] text-zinc-200 mt-0.5 font-mono tabular-nums truncate">
-                      Feeder LRT Sumsel · Kunjungan BPKARSS
-                    </p>
-                  </div>
                 </div>
 
                 <div className="col-span-12 sm:col-span-5 relative rounded-xl overflow-hidden border border-slate-200 bg-slate-100 aspect-[4/5] sm:aspect-auto">
@@ -238,14 +206,6 @@ export const LandingView: React.FC<LandingViewProps> = ({
                     alt="Rangkaian kereta LRT Sumsel TS3 melaju di jalur layang"
                     className="w-full h-full object-cover object-[50%_45%] sm:absolute sm:inset-0"
                   />
-                  <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/35 to-transparent p-4">
-                    <p className="text-xs font-medium text-white truncate">
-                      hunting-3496.jpg
-                    </p>
-                    <p className="text-[11px] text-zinc-200 mt-0.5 font-mono tabular-nums truncate">
-                      Kereta TS3 · Jalur Layang LRT
-                    </p>
-                  </div>
                 </div>
               </div>
             </div>
@@ -291,6 +251,20 @@ export const LandingView: React.FC<LandingViewProps> = ({
           </div>
         </section>
       </main>
+
+      <footer className="border-t border-slate-200 bg-white">
+        <div className="max-w-[1320px] mx-auto px-6 py-4 flex flex-wrap items-center justify-between gap-4 text-xs text-slate-500">
+          <span>DriveSnap · Arsip Foto Dokumentasi LRT Sumsel</span>
+          <div className="flex items-center gap-5">
+            <a href="/privacy" className="hover:text-slate-900 transition-colors">
+              Kebijakan Privasi
+            </a>
+            <a href="/terms" className="hover:text-slate-900 transition-colors">
+              Ketentuan Layanan
+            </a>
+          </div>
+        </div>
+      </footer>
     </div>
   );
 };
