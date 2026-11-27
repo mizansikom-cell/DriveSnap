@@ -1,7 +1,25 @@
-import { AiAgentSearchResult, AiSearchMatch, PhotoMetadata } from '../types/drivesnap';
-import { getCachedAiSearch, saveCachedAiSearch } from './db';
+import {
+  AiAgentSearchResult,
+  AiSearchMatch,
+  FinalVerificationAnswer,
+  PhotoMetadata,
+  PhotoQueryEvaluationCacheEntry,
+  QueryRequirement,
+  RequirementEvaluation,
+} from '../types/drivesnap';
+import {
+  getCachedAiSearch,
+  getPhotoEvaluationsForQuery,
+  saveCachedAiSearch,
+  savePhotoEvaluationsBatch,
+} from './db';
 import { DriveAuthError, fetchResizedImageBase64 } from './driveApi';
-import { analyzePhotosLocally, searchPhotosLocally } from './localVisualAi';
+import {
+  analyzePhotosLocally,
+  decomposeQueryLocally,
+  evaluatePhotosThreeStageLocally,
+  LocalRequirementSpec,
+} from './localVisualAi';
 
 export interface AiAnalysisProgress {
   isAnalyzing: boolean;
@@ -10,14 +28,16 @@ export interface AiAnalysisProgress {
   error: string | null;
 }
 
-const BATCH_SIZE = 6;
+const ANALYZE_BATCH_SIZE = 6;
+const STAGE2_BATCH_SIZE = 5;
 const CONCURRENCY = 2;
+const MAX_SERVER_CANDIDATES = 45;
 
 // In-memory cache on top of IndexedDB so repeated searches respond synchronously/instantly
 const memorySearchCache = new Map<string, AiAgentSearchResult>();
 
 // Remembers if this deployed origin does not expose /api/ai/* (e.g. static hosting)
-// so subsequent batches don't waste requests hitting 404.
+// so subsequent requests fall back immediately without hitting 404.
 let serverAiUnavailable = false;
 
 class BackendAiUnavailableError extends Error {
@@ -72,9 +92,9 @@ export function normalizeAiQuery(query: string): string {
 }
 
 /**
- * Computes a fast deterministic fingerprint over the analyzed photos in scope.
- * Ensures cached search results automatically stay accurate when new photos are
- * scanned or folders are removed, while staying valid across identical searches.
+ * Computes a deterministic fingerprint over analyzed photos + pipeline version.
+ * Ensures stale single-stage caches from earlier builds are invalidated while
+ * identical 3-stage searches return instantaneously.
  */
 export function computeCatalogSignature(analyzedPhotos: PhotoMetadata[]): string {
   const parts = analyzedPhotos
@@ -87,7 +107,7 @@ export function computeCatalogSignature(analyzedPhotos: PhotoMetadata[]): string
       hash = Math.imul(hash, 16777619);
     }
   }
-  return `${analyzedPhotos.length}-${(hash >>> 0).toString(36)}`;
+  return `v3:${analyzedPhotos.length}-${(hash >>> 0).toString(36)}`;
 }
 
 /**
@@ -102,7 +122,6 @@ export async function analyzePhotosBatch(
   onBatchComplete: (updated: PhotoMetadata[]) => Promise<void>,
   signal?: AbortSignal
 ): Promise<PhotoMetadata[]> {
-  // Strictly enforce read-once: skip any photo that already has an AI visual caption
   const pendingPhotos = photosToAnalyze.filter(
     (p) => !p.aiAnalyzedAt || !p.aiCaption
   );
@@ -120,8 +139,8 @@ export async function analyzePhotosBatch(
   }
 
   const batches: PhotoMetadata[][] = [];
-  for (let i = 0; i < pendingPhotos.length; i += BATCH_SIZE) {
-    batches.push(pendingPhotos.slice(i, i + BATCH_SIZE));
+  for (let i = 0; i < pendingPhotos.length; i += ANALYZE_BATCH_SIZE) {
+    batches.push(pendingPhotos.slice(i, i + ANALYZE_BATCH_SIZE));
   }
 
   let nextBatchIdx = 0;
@@ -170,9 +189,7 @@ export async function analyzePhotosBatch(
           results?: Array<{ id: string; caption: string; keywords: string[] }>;
         }>(response, 'Gagal menganalisa isi foto menggunakan layanan AI.');
 
-        const resultMap = new Map(
-          (data.results || []).map((r) => [r.id, r])
-        );
+        const resultMap = new Map((data.results || []).map((r) => [r.id, r]));
         const nowIso = new Date().toISOString();
         const updatedBatch: PhotoMetadata[] = [];
 
@@ -227,16 +244,64 @@ export async function analyzePhotosBatch(
   }
 }
 
+function toAiSearchMatch(entry: PhotoQueryEvaluationCacheEntry): AiSearchMatch {
+  return {
+    photoId: entry.photoId,
+    confidence: entry.skor >= 90 ? 'high' : 'medium',
+    visualReason: entry.alasanSingkat,
+    skor: entry.skor,
+    deskripsiFoto: entry.deskripsiFoto,
+    alasanSingkat: entry.alasanSingkat,
+    penilaian: entry.penilaian,
+    verifikasiAkhir: entry.verifikasiAkhir,
+  };
+}
+
+function selectServerCandidates(
+  photos: PhotoMetadata[],
+  query: string,
+  syarat: QueryRequirement[]
+): PhotoMetadata[] {
+  if (photos.length <= MAX_SERVER_CANDIDATES) return photos;
+
+  const tokens = Array.from(
+    new Set(
+      [query, ...syarat.map((s) => s.deskripsi)]
+        .join(' ')
+        .toLowerCase()
+        .split(/\s+/)
+        .map((w) => w.replace(/[^\w-]/g, ''))
+        .filter((w) => w.length >= 3)
+    )
+  );
+
+  return [...photos]
+    .map((photo) => {
+      const text = `${photo.aiCaption || ''} ${(photo.aiKeywords || []).join(' ')}`.toLowerCase();
+      let overlap = 0;
+      for (const token of tokens) {
+        if (text.includes(token)) overlap += 1;
+      }
+      return { photo, overlap };
+    })
+    .sort((a, b) => b.overlap - a.overlap)
+    .slice(0, MAX_SERVER_CANDIDATES)
+    .map((entry) => entry.photo);
+}
+
 /**
- * Runs semantic visual search through `/api/ai/agent-search` (or automatic browser
- * CLIP fallback on static deployments) using ONLY visual data, backed by memory +
- * IndexedDB cache for instant repeat queries.
+ * Runs the 3-Stage Visual Verification Pipeline:
+ * - Stage 1: Decompose query into mandatory & optional visual requirements
+ * - Stage 2: Strictly evaluate every photo per requirement with exact scoring
+ * - Stage 3: Final YA/TIDAK check on Stage 2 survivors to eliminate false positives
+ * Results are persisted both per-photo/per-query (`ai_eval_cache`) and per-search
+ * (`ai_search_cache`) so repeat searches are instantaneous.
  */
 export async function runVisualAgentSearch(
   userId: string,
   query: string,
   analyzedPhotos: PhotoMetadata[],
-  options?: { forceRefresh?: boolean }
+  options?: { forceRefresh?: boolean; accessToken?: string | null }
 ): Promise<AiAgentSearchResult> {
   const cleanQuery = query.trim();
   const normalizedQuery = normalizeAiQuery(cleanQuery);
@@ -251,6 +316,9 @@ export async function runVisualAgentSearch(
         ...memHit,
         query: cleanQuery,
         matches: memHit.matches.filter((m) => validPhotoIds.has(m.photoId)),
+        uncertainMatches: (memHit.uncertainMatches || []).filter((m) =>
+          validPhotoIds.has(m.photoId)
+        ),
         fromCache: true,
       };
     }
@@ -261,6 +329,10 @@ export async function runVisualAgentSearch(
         query: cleanQuery,
         reply: dbHit.reply,
         matches: dbHit.matches.filter((m) => validPhotoIds.has(m.photoId)),
+        uncertainMatches: (dbHit.uncertainMatches || []).filter((m) =>
+          validPhotoIds.has(m.photoId)
+        ),
+        syarat: dbHit.syarat,
         fromCache: true,
         cachedAt: dbHit.createdAt,
         aiEngine: dbHit.aiEngine,
@@ -270,55 +342,290 @@ export async function runVisualAgentSearch(
     }
   }
 
-  let freshResult: AiAgentSearchResult;
+  // Load per-photo evaluation cache for this query (reused if new photos are added or folders changed)
+  const evalMap = options?.forceRefresh
+    ? new Map<string, PhotoQueryEvaluationCacheEntry>()
+    : await getPhotoEvaluationsForQuery(userId, normalizedQuery);
 
-  if (serverAiUnavailable) {
-    freshResult = await searchPhotosLocally(cleanQuery, analyzedPhotos);
-  } else {
+  let useServerPipeline = !serverAiUnavailable && Boolean(options?.accessToken);
+  let localSpecs: LocalRequirementSpec[] | null = null;
+  let syarat: QueryRequirement[] = [];
+
+  // Stage 1: Decompose query once
+  if (useServerPipeline) {
     try {
-      const response = await fetch('/api/ai/agent-search', {
+      const stage1Res = await fetch('/api/ai/decompose-query', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          query: cleanQuery,
-          catalog: analyzedPhotos.map((p) => ({
-            id: p.id,
-            aiCaption: p.aiCaption || '',
-            aiKeywords: p.aiKeywords || [],
-            orientation: p.orientation,
-            takenAt: p.takenAt,
-          })),
-        }),
+        body: JSON.stringify({ query: cleanQuery }),
       });
+      const stage1Data = await parseApiJson<{
+        syarat?: QueryRequirement[];
+      }>(stage1Res, 'Gagal memecah syarat pencarian visual.');
 
-      const data = await parseApiJson<{
-        reply?: string;
-        matches?: AiSearchMatch[];
-      }>(response, 'Pencarian AI gagal dijalankan.');
-
-      const matches = (Array.isArray(data.matches) ? data.matches : []).filter((m) =>
-        validPhotoIds.has(m.photoId)
-      );
-      const reply = data.reply || 'Pencarian visual selesai.';
-      const nowIso = new Date().toISOString();
-
-      freshResult = {
-        query: cleanQuery,
-        reply,
-        matches,
-        fromCache: false,
-        cachedAt: nowIso,
-        aiEngine: 'server',
-      };
+      if (Array.isArray(stage1Data.syarat) && stage1Data.syarat.length > 0) {
+        syarat = stage1Data.syarat;
+      }
     } catch (err: unknown) {
       if (err instanceof BackendAiUnavailableError) {
         serverAiUnavailable = true;
-        freshResult = await searchPhotosLocally(cleanQuery, analyzedPhotos);
+        useServerPipeline = false;
       } else {
         throw err;
       }
     }
   }
+
+  if (syarat.length === 0) {
+    localSpecs = decomposeQueryLocally(cleanQuery);
+    syarat = localSpecs.map(({ id, deskripsi, tingkat }) => ({
+      id,
+      deskripsi,
+      tingkat,
+    }));
+  }
+
+  const unevaluatedPhotos = analyzedPhotos.filter((p) => !evalMap.has(p.id));
+  const newlyEvaluatedEntries: PhotoQueryEvaluationCacheEntry[] = [];
+  let activeEngine: 'server' | 'browser' = useServerPipeline ? 'server' : 'browser';
+
+  if (unevaluatedPhotos.length > 0) {
+    const evaluatedIdsOnServer = new Set<string>();
+
+    if (useServerPipeline && options?.accessToken) {
+      try {
+        const token = options.accessToken;
+        const candidates = selectServerCandidates(unevaluatedPhotos, cleanQuery, syarat);
+        const batches: PhotoMetadata[][] = [];
+        for (let i = 0; i < candidates.length; i += STAGE2_BATCH_SIZE) {
+          batches.push(candidates.slice(i, i + STAGE2_BATCH_SIZE));
+        }
+
+        const imageBase64Map = new Map<string, string>();
+        interface Stage2ServerItem {
+          id: string;
+          penilaian: RequirementEvaluation[];
+          deskripsi_foto: string;
+          skor: number;
+          cocok: boolean;
+          hasUnclearMandatory: boolean;
+          alasan_singkat: string;
+        }
+        const stage2Results = new Map<string, Stage2ServerItem>();
+
+        let nextBatchIdx = 0;
+        const stage2Worker = async () => {
+          while (true) {
+            const idx = nextBatchIdx;
+            nextBatchIdx += 1;
+            if (idx >= batches.length) return;
+
+            const batch = batches[idx];
+            const prepared = await Promise.all(
+              batch.map(async (photo) => {
+                try {
+                  const base64 = await fetchResizedImageBase64(token, photo.driveFileId, 384);
+                  return { id: photo.id, mimeType: 'image/jpeg', base64 };
+                } catch (err: unknown) {
+                  if (err instanceof DriveAuthError) throw err;
+                  return null;
+                }
+              })
+            );
+
+            const validImages = prepared.filter(
+              (item): item is { id: string; mimeType: string; base64: string } =>
+                item !== null
+            );
+            if (validImages.length === 0) continue;
+
+            for (const img of validImages) {
+              imageBase64Map.set(img.id, img.base64);
+            }
+
+            const evalRes = await fetch('/api/ai/evaluate-batch', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                query: cleanQuery,
+                syarat,
+                images: validImages,
+              }),
+            });
+            const evalData = await parseApiJson<{ results?: Stage2ServerItem[] }>(
+              evalRes,
+              'Gagal menilai kecocokan visual foto.'
+            );
+
+            for (const item of evalData.results || []) {
+              stage2Results.set(item.id, item);
+              evaluatedIdsOnServer.add(item.id);
+            }
+          }
+        };
+
+        await Promise.all(
+          Array.from(
+            { length: Math.min(CONCURRENCY, Math.max(1, batches.length)) },
+            () => stage2Worker()
+          )
+        );
+
+        // Stage 3: Verify ONLY Stage 2 survivors (`cocok === true`)
+        const survivors = Array.from(stage2Results.values()).filter(
+          (item) => item.cocok && imageBase64Map.has(item.id)
+        );
+
+        interface Stage3ServerItem {
+          id: string;
+          verifikasi: FinalVerificationAnswer[];
+          semuaYa: boolean;
+        }
+        const stage3Map = new Map<string, Stage3ServerItem>();
+
+        for (let i = 0; i < survivors.length; i += STAGE2_BATCH_SIZE) {
+          const chunk = survivors.slice(i, i + STAGE2_BATCH_SIZE);
+          const verifyImages = chunk.map((s) => ({
+            id: s.id,
+            mimeType: 'image/jpeg',
+            base64: imageBase64Map.get(s.id)!,
+          }));
+
+          const verifyRes = await fetch('/api/ai/verify-matches', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ syarat, images: verifyImages }),
+          });
+          const verifyData = await parseApiJson<{ results?: Stage3ServerItem[] }>(
+            verifyRes,
+            'Gagal melakukan verifikasi akhir kecocokan foto.'
+          );
+
+          for (const vItem of verifyData.results || []) {
+            stage3Map.set(vItem.id, vItem);
+          }
+        }
+
+        const nowIso = new Date().toISOString();
+        for (const [photoId, s2] of stage2Results.entries()) {
+          const s3 = stage3Map.get(photoId);
+          const passedFinalVerification = s2.cocok ? Boolean(s3?.semuaYa) : false;
+          const finalCocok = s2.cocok && passedFinalVerification;
+          const failedCheckReason = s3?.verifikasi?.find(
+            (v) => v.jawaban === 'TIDAK'
+          )?.alasan;
+
+          const entry: PhotoQueryEvaluationCacheEntry = {
+            evalKey: `${userId}::${normalizedQuery}::${photoId}`,
+            userId,
+            normalizedQuery,
+            photoId,
+            penilaian: s2.penilaian,
+            deskripsiFoto: s2.deskripsi_foto,
+            skor:
+              s2.cocok && !passedFinalVerification
+                ? Math.min(75, s2.skor)
+                : s2.skor,
+            cocok: finalCocok,
+            alasanSingkat:
+              s2.cocok && !passedFinalVerification && failedCheckReason
+                ? failedCheckReason
+                : s2.alasan_singkat,
+            hasUnclearMandatory: s2.hasUnclearMandatory,
+            verifikasiAkhir: s3?.verifikasi,
+            passedFinalVerification,
+            aiEngine: 'server',
+            createdAt: nowIso,
+          };
+
+          evalMap.set(photoId, entry);
+          newlyEvaluatedEntries.push(entry);
+        }
+      } catch (err: unknown) {
+        if (err instanceof BackendAiUnavailableError) {
+          serverAiUnavailable = true;
+          useServerPipeline = false;
+          activeEngine = 'browser';
+        } else {
+          throw err;
+        }
+      }
+    }
+
+    // Fallback or remainder evaluation via local 3-stage pipeline
+    const remainingLocal = unevaluatedPhotos.filter(
+      (p) => !evaluatedIdsOnServer.has(p.id) && !evalMap.has(p.id)
+    );
+    if (remainingLocal.length > 0 && (!useServerPipeline || evaluatedIdsOnServer.size === 0)) {
+      activeEngine = 'browser';
+      const specs = localSpecs || decomposeQueryLocally(cleanQuery);
+      syarat = specs.map(({ id, deskripsi, tingkat }) => ({
+        id,
+        deskripsi,
+        tingkat,
+      }));
+      const localEntries = await evaluatePhotosThreeStageLocally(
+        userId,
+        normalizedQuery,
+        cleanQuery,
+        specs,
+        remainingLocal
+      );
+      for (const entry of localEntries) {
+        evalMap.set(entry.photoId, entry);
+        newlyEvaluatedEntries.push(entry);
+      }
+    }
+
+    if (newlyEvaluatedEntries.length > 0) {
+      await savePhotoEvaluationsBatch(newlyEvaluatedEntries);
+    }
+  } else {
+    // Reused 100% from per-photo evaluation cache
+    const firstEntry = analyzedPhotos.map((p) => evalMap.get(p.id)).find(Boolean);
+    if (firstEntry) {
+      activeEngine = firstEntry.aiEngine;
+    }
+  }
+
+  const allEntries = analyzedPhotos
+    .map((p) => evalMap.get(p.id))
+    .filter((e): e is PhotoQueryEvaluationCacheEntry => Boolean(e));
+
+  const matches = allEntries
+    .filter((e) => e.cocok && e.passedFinalVerification)
+    .sort((a, b) => b.skor - a.skor)
+    .map(toAiSearchMatch);
+
+  const uncertainMatches = allEntries
+    .filter((e) => !e.cocok && e.hasUnclearMandatory && e.skor >= 40)
+    .sort((a, b) => b.skor - a.skor)
+    .slice(0, 12)
+    .map(toAiSearchMatch);
+
+  const engineNote =
+    activeEngine === 'browser' ? ' (diproses langsung di peramban)' : '';
+  const reply =
+    matches.length > 0
+      ? `Ditemukan ${matches.length} foto yang lolos semua syarat wajib dan verifikasi akhir untuk "${cleanQuery}"${engineNote}.`
+      : uncertainMatches.length > 0
+        ? `Tidak ada foto yang lolos seluruh syarat wajib untuk "${cleanQuery}", namun ada ${uncertainMatches.length} foto yang mungkin cocok.`
+        : `Tidak ada foto yang memenuhi seluruh syarat wajib untuk "${cleanQuery}".`;
+
+  const nowIso = new Date().toISOString();
+  const reusedPerPhotoCache =
+    !options?.forceRefresh && unevaluatedPhotos.length === 0 && allEntries.length > 0;
+
+  const freshResult: AiAgentSearchResult = {
+    query: cleanQuery,
+    reply,
+    matches,
+    uncertainMatches,
+    syarat,
+    fromCache: reusedPerPhotoCache,
+    cachedAt: nowIso,
+    aiEngine: activeEngine,
+  };
 
   memorySearchCache.set(cacheKey, freshResult);
   await saveCachedAiSearch({
@@ -329,11 +636,11 @@ export async function runVisualAgentSearch(
     catalogSignature,
     reply: freshResult.reply,
     matches: freshResult.matches,
-    createdAt: freshResult.cachedAt || new Date().toISOString(),
-    aiEngine: freshResult.aiEngine,
+    uncertainMatches: freshResult.uncertainMatches,
+    syarat: freshResult.syarat,
+    createdAt: nowIso,
+    aiEngine: activeEngine,
   });
 
   return freshResult;
 }
-
-

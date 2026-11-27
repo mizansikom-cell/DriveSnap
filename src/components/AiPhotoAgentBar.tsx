@@ -12,6 +12,8 @@ interface AiPhotoAgentBarProps {
   aiError: string | null;
   aiResult: AiAgentSearchResult | null;
   recentQueries: string[];
+  showUncertain: boolean;
+  onToggleUncertain: () => void;
   onAnalyzeUnanalyzed: () => void;
   onStopAnalyze: () => void;
   onRunSearch: (query: string, options?: { forceRefresh?: boolean }) => void;
@@ -35,6 +37,8 @@ export const AiPhotoAgentBar: React.FC<AiPhotoAgentBarProps> = ({
   aiError,
   aiResult,
   recentQueries,
+  showUncertain,
+  onToggleUncertain,
   onAnalyzeUnanalyzed,
   onStopAnalyze,
   onRunSearch,
@@ -232,7 +236,7 @@ export const AiPhotoAgentBar: React.FC<AiPhotoAgentBarProps> = ({
 
       {/* AI Agent Reply Banner */}
       {aiResult && (
-        <div className="bg-white border border-blue-200 rounded-lg px-3.5 py-2.5 space-y-2">
+        <div className="bg-white border border-blue-200 rounded-lg px-3.5 py-2.5 space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="text-xs text-slate-800 leading-relaxed min-w-0 flex-1">
               <span className="font-semibold text-blue-700">Hasil Agen AI: </span>
@@ -245,17 +249,26 @@ export const AiPhotoAgentBar: React.FC<AiPhotoAgentBarProps> = ({
               )}
             </div>
             <div className="flex items-center gap-3 shrink-0">
-              {aiResult.fromCache && (
+              {(aiResult.uncertainMatches?.length || 0) > 0 && (
                 <button
                   type="button"
-                  onClick={() => onRunSearch(aiResult.query, { forceRefresh: true })}
-                  disabled={isBusy}
-                  className="inline-flex items-center gap-1 text-xs text-slate-600 hover:text-blue-700 disabled:opacity-50 whitespace-nowrap"
+                  onClick={onToggleUncertain}
+                  className="text-xs font-medium text-amber-700 hover:underline whitespace-nowrap"
                 >
-                  <RefreshCw className="w-3 h-3" />
-                  <span>Cari ulang AI</span>
+                  {showUncertain
+                    ? 'Sembunyikan Mungkin Cocok'
+                    : `Lihat Mungkin Cocok (${aiResult.uncertainMatches?.length})`}
                 </button>
               )}
+              <button
+                type="button"
+                onClick={() => onRunSearch(aiResult.query, { forceRefresh: true })}
+                disabled={isBusy}
+                className="inline-flex items-center gap-1 text-xs text-slate-600 hover:text-blue-700 disabled:opacity-50 whitespace-nowrap"
+              >
+                <RefreshCw className="w-3 h-3" />
+                <span>Cari ulang AI</span>
+              </button>
               <button
                 type="button"
                 onClick={onClearResult}
@@ -266,10 +279,35 @@ export const AiPhotoAgentBar: React.FC<AiPhotoAgentBarProps> = ({
             </div>
           </div>
 
+          {aiResult.syarat && aiResult.syarat.length > 0 && (
+            <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center gap-1.5 text-[11px]">
+              <span className="font-medium text-slate-500 mr-0.5">Syarat visual:</span>
+              {aiResult.syarat.map((reqItem) => (
+                <span
+                  key={reqItem.id}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border ${
+                    reqItem.tingkat === 'wajib'
+                      ? 'bg-slate-50 border-slate-200 text-slate-700'
+                      : 'bg-white border-dashed border-slate-200 text-slate-500'
+                  }`}
+                >
+                  <span
+                    className={`font-semibold ${
+                      reqItem.tingkat === 'wajib' ? 'text-blue-700' : 'text-slate-500'
+                    }`}
+                  >
+                    {reqItem.tingkat === 'wajib' ? 'Wajib' : 'Opsional'}:
+                  </span>
+                  <span>{reqItem.deskripsi}</span>
+                </span>
+              ))}
+            </div>
+          )}
+
           {unanalyzedCount > 0 && !aiProgress.isAnalyzing && hasAccessToken && (
             <div className="pt-1.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
               <span>
-                Pencarian dijalankan cepat pada {analyzedCount} foto yang sudah dibaca (tanpa membaca ulang).
+                Pencarian dijalankan pada {analyzedCount} foto yang sudah dibaca (tanpa membaca ulang).
               </span>
               <button
                 type="button"

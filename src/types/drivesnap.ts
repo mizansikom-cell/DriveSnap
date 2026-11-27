@@ -83,16 +83,44 @@ export interface TagSummary {
   isCustom: boolean;
 }
 
+export type RequirementTier = 'wajib' | 'opsional';
+export type RequirementStatus = 'terpenuhi' | 'tidak_terpenuhi' | 'tidak_jelas';
+
+export interface QueryRequirement {
+  id: string;
+  deskripsi: string;
+  tingkat: RequirementTier;
+}
+
+export interface RequirementEvaluation {
+  id: string;
+  status: RequirementStatus;
+  bukti: string;
+}
+
+export interface FinalVerificationAnswer {
+  pertanyaan: string;
+  jawaban: 'YA' | 'TIDAK';
+  alasan: string;
+}
+
 export interface AiSearchMatch {
   photoId: string;
   confidence: 'high' | 'medium';
   visualReason: string;
+  skor?: number;
+  deskripsiFoto?: string;
+  alasanSingkat?: string;
+  penilaian?: RequirementEvaluation[];
+  verifikasiAkhir?: FinalVerificationAnswer[];
 }
 
 export interface AiAgentSearchResult {
   query: string;
   reply: string;
   matches: AiSearchMatch[];
+  uncertainMatches?: AiSearchMatch[];
+  syarat?: QueryRequirement[];
   fromCache?: boolean;
   cachedAt?: string;
   aiEngine?: 'server' | 'browser';
@@ -106,8 +134,28 @@ export interface AiSearchCacheEntry {
   catalogSignature: string;
   reply: string;
   matches: AiSearchMatch[];
+  uncertainMatches?: AiSearchMatch[];
+  syarat?: QueryRequirement[];
   createdAt: string;
   aiEngine?: 'server' | 'browser';
 }
+
+export interface PhotoQueryEvaluationCacheEntry {
+  evalKey: string; // `${userId}::${normalizedQuery}::${photoId}`
+  userId: string;
+  normalizedQuery: string;
+  photoId: string;
+  penilaian: RequirementEvaluation[];
+  deskripsiFoto: string;
+  skor: number;
+  cocok: boolean;
+  alasanSingkat: string;
+  hasUnclearMandatory: boolean;
+  verifikasiAkhir?: FinalVerificationAnswer[];
+  passedFinalVerification: boolean;
+  aiEngine: 'server' | 'browser';
+  createdAt: string;
+}
+
 
 

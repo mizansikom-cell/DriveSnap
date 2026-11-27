@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import {
   AiAgentSearchResult,
+  AiSearchMatch,
   IndexedFolder,
   PhotoMetadata,
   PhotoOrientation,
@@ -146,6 +147,7 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
 
   const [folderToRemove, setFolderToRemove] = useState<IndexedFolder | null>(null);
   const [tagDirectorySearch, setTagDirectorySearch] = useState('');
+  const [showUncertainSection, setShowUncertainSection] = useState(false);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const loadMoreSentinelRef = useRef<HTMLDivElement>(null);
@@ -273,11 +275,20 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
     return matched;
   }, [photos, filters]);
 
-  const aiMatchReasonMap = useMemo(() => {
-    const map = new Map<string, string>();
+  const aiMatchMap = useMemo(() => {
+    const map = new Map<string, AiSearchMatch>();
     if (!aiResult) return map;
     for (const match of aiResult.matches) {
-      map.set(match.photoId, match.visualReason);
+      map.set(match.photoId, match);
+    }
+    return map;
+  }, [aiResult]);
+
+  const uncertainMatchMap = useMemo(() => {
+    const map = new Map<string, AiSearchMatch>();
+    if (!aiResult?.uncertainMatches) return map;
+    for (const match of aiResult.uncertainMatches) {
+      map.set(match.photoId, match);
     }
     return map;
   }, [aiResult]);
@@ -293,6 +304,17 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
     return ordered;
   }, [filteredPhotos, aiResult]);
 
+  const uncertainPhotos = useMemo(() => {
+    if (!aiResult?.uncertainMatches?.length) return [];
+    const byId = new Map(filteredPhotos.map((p) => [p.id, p]));
+    const ordered: PhotoMetadata[] = [];
+    for (const match of aiResult.uncertainMatches) {
+      const found = byId.get(match.photoId);
+      if (found) ordered.push(found);
+    }
+    return ordered;
+  }, [filteredPhotos, aiResult]);
+
   const analyzedInScopeCount = useMemo(
     () => filteredPhotos.filter((p) => Boolean(p.aiAnalyzedAt && p.aiCaption)).length,
     [filteredPhotos]
@@ -301,6 +323,10 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
   useEffect(() => {
     setVisibleCount(PAGE_SIZE);
   }, [filters, aiResult]);
+
+  useEffect(() => {
+    setShowUncertainSection(false);
+  }, [aiResult]);
 
   useEffect(() => {
     const sentinel = loadMoreSentinelRef.current;
@@ -893,6 +919,8 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
                 aiError={aiError}
                 aiResult={aiResult}
                 recentQueries={recentAiQueries}
+                showUncertain={showUncertainSection}
+                onToggleUncertain={() => setShowUncertainSection((prev) => !prev)}
                 onAnalyzeUnanalyzed={() => onAnalyzePhotos(filteredPhotos)}
                 onStopAnalyze={onStopAnalyze}
                 onRunSearch={(q, options) => onAiSearch(q, filteredPhotos, options)}
@@ -974,18 +1002,27 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
                     </span>
                   </button>
                 </div>
-              ) : displayedPhotos.length === 0 ? (
-                <div className="bg-white border border-slate-200 rounded-xl p-12 text-center">
-                  <Search className="w-8 h-8 text-slate-300 mx-auto mb-3" />
+              ) : displayedPhotos.length === 0 && !(showUncertainSection && uncertainPhotos.length > 0) ? (
+                <div className="bg-white border border-slate-200 rounded-xl p-12 text-center space-y-3">
+                  <Search className="w-8 h-8 text-slate-300 mx-auto mb-1" />
                   <h2 className="text-base font-semibold text-slate-900">
                     Tidak ada foto yang cocok
                   </h2>
                   <p className="text-sm text-slate-500 mt-1">
                     {aiResult
-                      ? 'Coba deskripsi visual lain atau tampilkan kembali semua foto.'
+                      ? 'Tidak ada foto yang lolos seluruh syarat wajib pencarian ini.'
                       : 'Coba ubah kata kunci, rentang tanggal, bentuk foto, atau label pencarian Anda.'}
                   </p>
-                  <div className="mt-4 flex items-center justify-center gap-2">
+                  <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                    {aiResult && uncertainPhotos.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setShowUncertainSection(true)}
+                        className="px-4 py-2 text-xs font-medium bg-amber-100 text-amber-900 rounded-lg hover:bg-amber-200 transition-colors"
+                      >
+                        Lihat {uncertainPhotos.length} Foto Mungkin Cocok
+                      </button>
+                    )}
                     {aiResult && (
                       <button
                         type="button"
@@ -1008,89 +1045,111 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
                 </div>
               ) : (
                 <>
-                  <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-4">
-                    {visiblePhotos.map((photo) => {
-                      const isSelected = selectedIds.has(photo.id);
-                      const aiReason = aiMatchReasonMap.get(photo.id);
-                      return (
-                        <article
-                          key={photo.id}
-                          className={`group bg-white border rounded-xl overflow-hidden transition-all duration-150 ${
-                            isSelected
-                              ? 'border-blue-600 ring-2 ring-blue-600/30'
-                              : aiReason
-                                ? 'border-blue-300 hover:border-blue-400'
-                                : 'border-slate-200 hover:border-slate-300'
-                          }`}
-                        >
-                          <button
-                            type="button"
-                            onClick={() => {
-                              if (selectionMode) {
-                                togglePhotoSelection(photo.id);
-                              } else {
-                                onOpenLightbox(photo, displayedPhotos);
-                              }
-                            }}
-                            className="block w-full text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+                  {displayedPhotos.length > 0 && (
+                    <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-4">
+                      {visiblePhotos.map((photo) => {
+                        const isSelected = selectedIds.has(photo.id);
+                        const aiMatch = aiMatchMap.get(photo.id);
+                        const reasonText =
+                          aiMatch?.alasanSingkat || aiMatch?.visualReason;
+                        return (
+                          <article
+                            key={photo.id}
+                            className={`group bg-white border rounded-xl overflow-hidden transition-all duration-150 ${
+                              isSelected
+                                ? 'border-blue-600 ring-2 ring-blue-600/30'
+                                : aiMatch
+                                  ? 'border-blue-300 hover:border-blue-400'
+                                  : 'border-slate-200 hover:border-slate-300'
+                            }`}
                           >
-                            <div className="relative aspect-[4/3] bg-slate-100 overflow-hidden">
-                              <DriveImage
-                                driveFileId={photo.driveFileId}
-                                thumbnailUrl={photo.thumbnailUrl}
-                                alt={photo.fileName}
-                                accessToken={accessToken}
-                                className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-200"
-                              />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (selectionMode) {
+                                  togglePhotoSelection(photo.id);
+                                } else {
+                                  onOpenLightbox(photo, displayedPhotos);
+                                }
+                              }}
+                              className="block w-full text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+                            >
+                              <div className="relative aspect-[4/3] bg-slate-100 overflow-hidden">
+                                <DriveImage
+                                  driveFileId={photo.driveFileId}
+                                  thumbnailUrl={photo.thumbnailUrl}
+                                  alt={photo.fileName}
+                                  accessToken={accessToken}
+                                  className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-200"
+                                />
 
-                              {selectionMode && (
-                                <div
-                                  className={`absolute top-2.5 left-2.5 w-5 h-5 rounded border flex items-center justify-center transition-colors ${
-                                    isSelected
-                                      ? 'bg-blue-600 border-blue-600 text-white'
-                                      : 'bg-white/90 border-slate-300'
-                                  }`}
-                                >
-                                  {isSelected && <Check className="w-3.5 h-3.5 stroke-[2.5]" />}
-                                </div>
-                              )}
-                            </div>
+                                {selectionMode && (
+                                  <div
+                                    className={`absolute top-2.5 left-2.5 w-5 h-5 rounded border flex items-center justify-center transition-colors ${
+                                      isSelected
+                                        ? 'bg-blue-600 border-blue-600 text-white'
+                                        : 'bg-white/90 border-slate-300'
+                                    }`}
+                                  >
+                                    {isSelected && <Check className="w-3.5 h-3.5 stroke-[2.5]" />}
+                                  </div>
+                                )}
 
-                            <div className="p-3">
-                              <p
-                                className="text-xs font-medium text-slate-900 truncate"
-                                title={photo.fileName}
-                              >
-                                {photo.fileName}
-                              </p>
-                              <p className="text-[11px] text-slate-500 mt-1 truncate tabular-nums">
-                                {formatShortDate(photo.takenAt)} ·{' '}
-                                {formatOrientationLabel(photo.orientation)}
-                                {photo.cameraModel ? ` · ${photo.cameraModel}` : ''}
-                              </p>
-                              {aiReason ? (
+                                {aiMatch && typeof aiMatch.skor === 'number' && (
+                                  <div className="absolute top-2 right-2 px-2 py-0.5 rounded-md bg-slate-900/80 text-white text-[10px] font-semibold tabular-nums">
+                                    Skor {aiMatch.skor}/100
+                                  </div>
+                                )}
+                              </div>
+
+                              <div className="p-3 space-y-1.5">
                                 <p
-                                  className="text-[11px] text-blue-700 bg-blue-50/80 rounded-md px-2 py-1 mt-1.5 line-clamp-2 flex items-start gap-1"
-                                  title={aiReason}
+                                  className="text-xs font-medium text-slate-900 truncate"
+                                  title={photo.fileName}
                                 >
-                                  <Sparkles className="w-3 h-3 shrink-0 mt-0.5" />
-                                  <span>{aiReason}</span>
+                                  {photo.fileName}
                                 </p>
-                              ) : (
-                                (photo.customTags.length > 0 || photo.systemTags.length > 0) && (
-                                  <p className="text-[11px] text-slate-400 mt-0.5 truncate">
-                                    {[...photo.customTags, ...photo.systemTags]
-                                      .slice(0, 3)
-                                      .join(' · ')}
-                                  </p>
-                                )
-                              )}
-                            </div>
-                          </button>
-                        </article>
-                      );
-                    })}
-                  </div>
+                                <p className="text-[11px] text-slate-500 truncate tabular-nums">
+                                  {formatShortDate(photo.takenAt)} ·{' '}
+                                  {formatOrientationLabel(photo.orientation)}
+                                  {photo.cameraModel ? ` · ${photo.cameraModel}` : ''}
+                                </p>
+                                {aiMatch ? (
+                                  <div className="space-y-1 pt-0.5">
+                                    {reasonText && (
+                                      <p
+                                        className="text-[11px] text-blue-800 bg-blue-50/90 rounded-md px-2 py-1 line-clamp-2 flex items-start gap-1"
+                                        title={reasonText}
+                                      >
+                                        <Sparkles className="w-3 h-3 shrink-0 mt-0.5 text-blue-600" />
+                                        <span>{reasonText}</span>
+                                      </p>
+                                    )}
+                                    {aiMatch.deskripsiFoto && (
+                                      <p
+                                        className="text-[11px] text-slate-600 line-clamp-2 leading-snug"
+                                        title={aiMatch.deskripsiFoto}
+                                      >
+                                        {aiMatch.deskripsiFoto}
+                                      </p>
+                                    )}
+                                  </div>
+                                ) : (
+                                  (photo.customTags.length > 0 || photo.systemTags.length > 0) && (
+                                    <p className="text-[11px] text-slate-400 truncate">
+                                      {[...photo.customTags, ...photo.systemTags]
+                                        .slice(0, 3)
+                                        .join(' · ')}
+                                    </p>
+                                  )
+                                )}
+                              </div>
+                            </button>
+                          </article>
+                        );
+                      })}
+                    </div>
+                  )}
 
                   {visibleCount < displayedPhotos.length && (
                     <div ref={loadMoreSentinelRef} className="py-8 text-center">
@@ -1102,6 +1161,92 @@ export const WorkspaceView: React.FC<WorkspaceViewProps> = ({
                         Muat foto lainnya (sisa {displayedPhotos.length - visibleCount})
                       </button>
                     </div>
+                  )}
+
+                  {showUncertainSection && uncertainPhotos.length > 0 && (
+                    <section className="pt-4 border-t border-slate-200 space-y-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <div>
+                          <h3 className="text-sm font-semibold text-amber-900">
+                            Mungkin Cocok ({uncertainPhotos.length})
+                          </h3>
+                          <p className="text-xs text-slate-500">
+                            Foto di bawah memenuhi sebagian syarat, namun ada syarat wajib yang kurang jelas.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setShowUncertainSection(false)}
+                          className="text-xs text-slate-600 hover:text-slate-900 hover:underline"
+                        >
+                          Tutup
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-4">
+                        {uncertainPhotos.map((photo) => {
+                          const matchInfo = uncertainMatchMap.get(photo.id);
+                          const reasonText =
+                            matchInfo?.alasanSingkat || matchInfo?.visualReason;
+                          return (
+                            <article
+                              key={photo.id}
+                              className="group bg-white border border-amber-200 hover:border-amber-300 rounded-xl overflow-hidden transition-all duration-150"
+                            >
+                              <button
+                                type="button"
+                                onClick={() => onOpenLightbox(photo, uncertainPhotos)}
+                                className="block w-full text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-500"
+                              >
+                                <div className="relative aspect-[4/3] bg-slate-100 overflow-hidden">
+                                  <DriveImage
+                                    driveFileId={photo.driveFileId}
+                                    thumbnailUrl={photo.thumbnailUrl}
+                                    alt={photo.fileName}
+                                    accessToken={accessToken}
+                                    className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-200"
+                                  />
+                                  {matchInfo && typeof matchInfo.skor === 'number' && (
+                                    <div className="absolute top-2 right-2 px-2 py-0.5 rounded-md bg-amber-900/85 text-white text-[10px] font-semibold tabular-nums">
+                                      Skor {matchInfo.skor}/100
+                                    </div>
+                                  )}
+                                </div>
+
+                                <div className="p-3 space-y-1.5">
+                                  <p
+                                    className="text-xs font-medium text-slate-900 truncate"
+                                    title={photo.fileName}
+                                  >
+                                    {photo.fileName}
+                                  </p>
+                                  <p className="text-[11px] text-slate-500 truncate tabular-nums">
+                                    {formatShortDate(photo.takenAt)} ·{' '}
+                                    {formatOrientationLabel(photo.orientation)}
+                                  </p>
+                                  {reasonText && (
+                                    <p
+                                      className="text-[11px] text-amber-900 bg-amber-50 rounded-md px-2 py-1 line-clamp-2"
+                                      title={reasonText}
+                                    >
+                                      {reasonText}
+                                    </p>
+                                  )}
+                                  {matchInfo?.deskripsiFoto && (
+                                    <p
+                                      className="text-[11px] text-slate-600 line-clamp-2 leading-snug"
+                                      title={matchInfo.deskripsiFoto}
+                                    >
+                                      {matchInfo.deskripsiFoto}
+                                    </p>
+                                  )}
+                                </div>
+                              </button>
+                            </article>
+                          );
+                        })}
+                      </div>
+                    </section>
                   )}
                 </>
               )}

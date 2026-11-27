@@ -291,9 +291,16 @@ export default function App() {
       const remainingMatches = prev.matches.filter(
         (m) => !removedPhotoIds.has(m.photoId)
       );
-      return remainingMatches.length === 0
+      const remainingUncertain = (prev.uncertainMatches || []).filter(
+        (m) => !removedPhotoIds.has(m.photoId)
+      );
+      return remainingMatches.length === 0 && remainingUncertain.length === 0
         ? null
-        : { ...prev, matches: remainingMatches };
+        : {
+            ...prev,
+            matches: remainingMatches,
+            uncertainMatches: remainingUncertain,
+          };
     });
     await loadUserIndex(user.uid);
   };
@@ -486,11 +493,12 @@ export default function App() {
           return;
         }
 
+        const activeToken = accessToken || (await getAccessToken());
         const result = await runVisualAgentSearch(
           user.uid,
           query,
           analyzedPhotos,
-          options
+          { ...options, accessToken: activeToken }
         );
         setAiResult(result);
 

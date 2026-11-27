@@ -1,10 +1,16 @@
-import { AiSearchCacheEntry, IndexedFolder, PhotoMetadata } from '../types/drivesnap';
+import {
+  AiSearchCacheEntry,
+  IndexedFolder,
+  PhotoMetadata,
+  PhotoQueryEvaluationCacheEntry,
+} from '../types/drivesnap';
 
 const DB_NAME = 'drivesnap_index_db';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 const STORE_FOLDERS = 'indexed_folders';
 const STORE_PHOTOS = 'photo_metadata';
 const STORE_AI_SEARCH_CACHE = 'ai_search_cache';
+const STORE_AI_EVAL_CACHE = 'ai_eval_cache';
 
 function openDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -27,6 +33,12 @@ function openDatabase(): Promise<IDBDatabase> {
         });
         cacheStore.createIndex('userId', 'userId', { unique: false });
         cacheStore.createIndex('createdAt', 'createdAt', { unique: false });
+      }
+      if (!db.objectStoreNames.contains(STORE_AI_EVAL_CACHE)) {
+        const evalStore = db.createObjectStore(STORE_AI_EVAL_CACHE, {
+          keyPath: 'evalKey',
+        });
+        evalStore.createIndex('userId', 'userId', { unique: false });
       }
     };
     request.onsuccess = () => resolve(request.result);
@@ -174,4 +186,38 @@ export async function getRecentAiQueriesForUser(
   }
   return recent;
 }
+
+export async function getPhotoEvaluationsForQuery(
+  userId: string,
+  normalizedQuery: string
+): Promise<Map<string, PhotoQueryEvaluationCacheEntry>> {
+  const db = await openDatabase();
+  const tx = db.transaction(STORE_AI_EVAL_CACHE, 'readonly');
+  const index = tx.objectStore(STORE_AI_EVAL_CACHE).index('userId');
+  const allEntries = (await requestToPromise(
+    index.getAll(userId)
+  )) as PhotoQueryEvaluationCacheEntry[];
+
+  const map = new Map<string, PhotoQueryEvaluationCacheEntry>();
+  for (const entry of allEntries) {
+    if (entry.normalizedQuery === normalizedQuery) {
+      map.set(entry.photoId, entry);
+    }
+  }
+  return map;
+}
+
+export async function savePhotoEvaluationsBatch(
+  entries: PhotoQueryEvaluationCacheEntry[]
+): Promise<void> {
+  if (entries.length === 0) return;
+  const db = await openDatabase();
+  const tx = db.transaction(STORE_AI_EVAL_CACHE, 'readwrite');
+  const store = tx.objectStore(STORE_AI_EVAL_CACHE);
+  for (const entry of entries) {
+    store.put(entry);
+  }
+  await transactionDone(tx);
+}
+
 
